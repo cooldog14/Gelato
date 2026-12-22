@@ -301,6 +301,12 @@
                 <div class="fieldDescription">Skips a stream known not to work (a dead link, or one with no video) and plays the title's next stream, trying the first 3. A version you pick yourself plays as it is.</div>
               </div>
 
+              <div class="inputContainer">
+                <label class="inputLabel inputLabelUnfocused" for="txtPlaybackDownloadPath">Save played streams to:</label>
+                <input type="text" id="txtPlaybackDownloadPath" class="emby-input" />
+                <div class="fieldDescription">Absolute path to an existing writable staging directory, outside your libraries. Only administrator playback queues downloads. Leave blank to turn this off.</div>
+              </div>
+
               <div class="checkboxContainer checkboxContainer-withDescription">
                 <label>
                   <input is="emby-checkbox" type="checkbox" id="chkAllowLocalNetworkStreams" />

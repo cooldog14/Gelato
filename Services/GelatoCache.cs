@@ -110,9 +110,14 @@ public sealed class GelatoCache(ItemWriteCounter writes, ILogger<GelatoCache> lo
         false
     );
 
+    internal static readonly CacheRegion PlaybackDownloadSources = new(
+        "played-download-source", TimeSpan.FromMinutes(10), true
+    );
+
     private static readonly CacheRegion[] AllRegions =
     [
         Addon,
+        PlaybackDownloadSources,
         StreamSync,
         StreamSyncFailed,
         Folders,

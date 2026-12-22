@@ -106,6 +106,8 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public bool PlaybackFailover { get; set; }
 
+    public string PlaybackDownloadPath { get; set; } = "";
+
     /// <summary>
     /// Keep streams whose link points at a loopback or private address. Off, only the addon's
     /// own host may be one; link-local addresses are dropped either way (lostb1t/Gelato#356).
@@ -286,6 +288,7 @@ public class UserConfig
             RemuxDbEnabled = baseConfig.RemuxDbEnabled,
             PreProbe = baseConfig.PreProbe,
             PlaybackFailover = baseConfig.PlaybackFailover,
+            PlaybackDownloadPath = baseConfig.PlaybackDownloadPath,
             RemuxDbContribute = baseConfig.RemuxDbContribute,
             RemuxDbUrl = baseConfig.RemuxDbUrl,
             RemuxDbClientId = baseConfig.RemuxDbClientId,

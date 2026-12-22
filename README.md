@@ -20,7 +20,7 @@ Gelato brings your AIOStreams addon into Jellyfin. Jellyfin's search also finds 
 ### Features
 - **Search**: Jellyfin's search also finds titles from the addon, ready to play.
 - **Catalogs**: import the addon's catalogs into your library, kept up to date by a scheduled task.
-- **Streams on demand**: Gelato finds the streams when you press play. Nothing is downloaded.
+- **Streams on demand**: Gelato finds streams when you press play. Nothing is saved unless you enable playback downloads.
 - **Like your own media**: the titles are regular Jellyfin library items.
 - **Proxy**: streams go through Jellyfin, so your debrid service sees a single IP.
 - **Per-user settings**: a user can have their own addon, for example for a kids' account.
@@ -49,6 +49,22 @@ Gelato brings your AIOStreams addon into Jellyfin. Jellyfin's search also finds 
 5. Search for a movie and play it. Or run the **Import Catalogs** task to fill your library.
 
 For a step-by-step guide, see the [setup guide](https://github.com/lostb1t/Gelato/discussions/40).
+
+## Save played streams for import
+
+In **Playback → Save played streams to**, enter an existing writable staging directory
+(inside the Jellyfin container if applicable) outside your libraries. Leave it empty to disable
+downloads. Only Jellyfin administrators trigger saves, after playback progress is reported.
+Gelato fetches the original movie or episode in a separate background transfer, not the
+transcoded stream. Completed files go under `Movies/Title (YYYY)/` or
+`TV/Series/Season NN/`; files without sufficient metadata stay flat for review.
+Import through Radarr or Sonarr, manually or with a separate scheduled importer.
+Gelato does not move files into your library or overwrite existing files.
+
+One file downloads at a time, with up to four more waiting. Sources without a matching
+playback session, a supported video file extension, or a known size are skipped or rejected.
+Files above 100 GiB are rejected and Gelato checks for at least 2 GiB remaining before starting.
+Use a staging volume with its own capacity limit if it shares space with other services.
 
 ## Seerr requests
 

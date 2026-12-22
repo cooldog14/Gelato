@@ -35,6 +35,7 @@ public sealed class MediaSourceManagerDecorator : IMediaSourceManager
     private readonly IMediaSourceManager _inner;
     private readonly IHttpContextAccessor _http;
     private readonly Lazy<GelatoManager> _manager;
+    private readonly PlaybackDownloads _playbackDownloads;
 
     public MediaSourceManagerDecorator(
         IMediaSourceManager inner,
@@ -55,12 +56,14 @@ public sealed class MediaSourceManagerDecorator : IMediaSourceManager
         SyncPlaySources syncPlaySources,
         Lazy<ISessionManager> sessionManager,
         GelatoCache cache,
-        ILocalizationManager localization
+        ILocalizationManager localization,
+        PlaybackDownloads playbackDownloads
     )
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         ArgumentNullException.ThrowIfNull(log);
         _manager = manager;
+        _playbackDownloads = playbackDownloads;
         _http = http ?? throw new ArgumentNullException(nameof(http));
         ArgumentNullException.ThrowIfNull(mediaSegmentManager);
         ArgumentNullException.ThrowIfNull(libraryManager);
@@ -163,14 +166,20 @@ public sealed class MediaSourceManagerDecorator : IMediaSourceManager
         );
     }
 
-    public Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(
+    public async Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(
         BaseItem item,
         User user,
         bool allowMediaProbe,
         bool enablePathSubstitution,
         CancellationToken ct
-    ) =>
-        Playback.GetPlaybackMediaSources(item, user, allowMediaProbe, enablePathSubstitution, ct);
+    )
+    {
+        var sources = await Playback
+            .GetPlaybackMediaSources(item, user, allowMediaProbe, enablePathSubstitution, ct)
+            .ConfigureAwait(false);
+        _playbackDownloads.Remember(_http.HttpContext, item, sources);
+        return sources;
+    }
 
     /// <inheritdoc cref="VersionOrder.FollowBingeGroup"/>
     public void FollowBingeGroup(BaseItem played, string? mediaSourceId, BaseItem next, User user) =>

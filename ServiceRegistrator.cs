@@ -81,6 +81,8 @@ public class ServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<IHostedService, StreamUserDataSync>();
         services.AddSingleton<IHostedService, PendingSearchTitlesRelease>();
         services.AddSingleton<IHostedService, PreProbeNextEpisodeService>();
+        services.AddSingleton<PlaybackDownloads>();
+        services.AddHostedService(sp => sp.GetRequiredService<PlaybackDownloads>());
         services.AddSingleton<IHostedService, LegacyRowAdoptionService>();
         services.AddSingleton<IHostedService, ParkedItemAdoption>();
         services.AddSingleton<IHostedService, VersionLinkRepair>();

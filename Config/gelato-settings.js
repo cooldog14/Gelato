@@ -102,6 +102,7 @@ export default function (view) {
   const chkPreProbe = page.querySelector('#chkPreProbe');
   const chkRefreshVersionsAfterProbe = page.querySelector('#chkRefreshVersionsAfterProbe');
   const chkPlaybackFailover = page.querySelector('#chkPlaybackFailover');
+  const txtPlaybackDownloadPath = page.querySelector('#txtPlaybackDownloadPath');
   const chkAllowLocalNetworkStreams = page.querySelector('#chkAllowLocalNetworkStreams');
   const chkRemuxDbEnabled = page.querySelector('#chkRemuxDbEnabled');
   const chkRemuxDbContribute = page.querySelector('#chkRemuxDbContribute');
@@ -1036,6 +1037,7 @@ export default function (view) {
       showRefreshVersions();
       showInjectorMissing();
       if (chkPlaybackFailover) chkPlaybackFailover.checked = cfg.PlaybackFailover ?? false;
+      txtPlaybackDownloadPath.value = cfg.PlaybackDownloadPath ?? '';
       if (chkAllowLocalNetworkStreams) chkAllowLocalNetworkStreams.checked = cfg.AllowLocalNetworkStreams ?? true;
       if (chkRemuxDbEnabled) chkRemuxDbEnabled.checked = cfg.RemuxDbEnabled ?? true;
       if (chkRemuxDbContribute) chkRemuxDbContribute.checked = cfg.RemuxDbContribute ?? true;
@@ -1084,6 +1086,7 @@ export default function (view) {
       cfg.PreProbe = chkPreProbe.checked;
       cfg.RefreshVersionsAfterProbe = chkRefreshVersionsAfterProbe.checked;
       cfg.PlaybackFailover = chkPlaybackFailover.checked;
+      cfg.PlaybackDownloadPath = txtPlaybackDownloadPath.value.trim();
       cfg.AllowLocalNetworkStreams = chkAllowLocalNetworkStreams.checked;
       cfg.RemuxDbEnabled = chkRemuxDbEnabled.checked;
       cfg.RemuxDbContribute = chkRemuxDbContribute.checked;
