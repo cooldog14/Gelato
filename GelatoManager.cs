@@ -1789,6 +1789,13 @@ public sealed class GelatoManager(
             return true;
         });
 
+        // Each result becomes a persisted version. Keep provider order within each availability tier.
+        acceptable = acceptable
+            .OrderBy(s => s!.IsCached() switch { true => 0, null => 1, false => 2 })
+            .DistinctBy(s => s!.Url)
+            .Take(8)
+            .ToList();
+
         // Get existing streams. A movie's rows only by Stremio id: movies of a collection share
         // the TmdbCollection id, and the other movies' rows would be treated as stale below.
         // Episodes keep matching on all ids, which also finds rows synced under an older

@@ -21,6 +21,7 @@ Gelato brings your AIOStreams addon into Jellyfin. Jellyfin's search also finds 
 - **Search**: Jellyfin's search also finds titles from the addon, ready to play.
 - **Catalogs**: import the addon's catalogs into your library, kept up to date by a scheduled task.
 - **Streams on demand**: Gelato finds streams when you press play. Nothing is saved unless you enable playback downloads.
+- **Version selection**: Each user gets up to eight distinct playable links per title, with cached sources first, then unknown availability, then uncached sources. Provider order breaks ties.
 - **Like your own media**: the titles are regular Jellyfin library items.
 - **Proxy**: streams go through Jellyfin, so your debrid service sees a single IP.
 - **Per-user settings**: a user can have their own addon, for example for a kids' account.
