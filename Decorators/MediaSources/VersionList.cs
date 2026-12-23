@@ -4,6 +4,10 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Extensions;
+using Gelato.Services;
+using MediaBrowser.Common.Net;
+using MediaBrowser.Controller.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
@@ -182,6 +186,32 @@ internal sealed class VersionList(
         if (primary is not null)
             decorator.Order.MoveBingeGroupFirst(versions, primary, userId);
 
+        // Rank this request's copies only. Never change the row order shared with other users.
+        if (!isStreamRow && userId != Guid.Empty && versions.Count > 1)
+        {
+            var limit = _http.ReadRequest(ctx =>
+            {
+                var services = ctx.RequestServices;
+                var viewer = user ?? services.GetRequiredService<IUserManager>().GetUserById(userId);
+                var cap = viewer?.RemoteClientBitrateLimit ?? 0;
+                if (cap <= 0)
+                    cap = services.GetRequiredService<IServerConfigurationManager>().Configuration.RemoteClientBitrateLimit;
+                return cap > 0 && ctx.Connection.RemoteIpAddress is { } ip
+                    && !services.GetRequiredService<INetworkManager>().IsInLocalNetwork(ip)
+                    ? cap : 0;
+            }, 0);
+            if (limit > 0)
+            {
+                var best = SourceBudget.Best(versions, v => v.Source, limit);
+                if (best > 0)
+                {
+                    var choice = versions[best];
+                    versions.RemoveAt(best);
+                    versions.Insert(0, choice);
+                }
+            }
+        }
+
         _log.LogDebug(
             "Found {Count} streams. UserId={UserId} ItemId={ItemId}",
             versions.Count,
@@ -358,6 +388,8 @@ internal sealed class VersionList(
 
         info.Bitrate = item.TotalBitrate;
         info.InferTotalBitrate();
+        if (info.Size is not > 0 && item.GelatoData<long?>("videoSize") is > 0 and var size)
+            info.Size = size;
 
         return info;
     }

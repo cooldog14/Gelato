@@ -33,6 +33,8 @@ public class ServiceRegistrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection services, IServerApplicationHost host)
     {
+        services.AddSingleton<PlaybackMetrics>();
+        services.AddHostedService(sp => sp.GetRequiredService<PlaybackMetrics>());
         services.AddSingleton<InsertActionFilter>();
         services.AddSingleton<SearchActionFilter>();
         services.AddSingleton<PersonActionFilter>();
@@ -177,6 +179,7 @@ public class ServiceRegistrator : IPluginServiceRegistrator
 
         services.PostConfigure<Microsoft.AspNetCore.Mvc.MvcOptions>(o =>
         {
+            o.Filters.AddService<PlaybackMetrics>(order: -100);
             o.Filters.AddService<InsertActionFilter>(order: 1);
             o.Filters.AddService<SearchActionFilter>(order: 2);
             o.Filters.AddService<PersonActionFilter>(order: 2);

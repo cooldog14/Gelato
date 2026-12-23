@@ -8,6 +8,7 @@ using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Gelato.Filters;
@@ -45,6 +46,8 @@ public class InsertActionFilter(
                 );
             }
             KeepMediaSourceId(ctx);
+            if (ctx.GetActionName() == "GetPostedPlaybackInfo")
+                PreferClientFit(ctx);
             return inner();
         }
 
@@ -438,6 +441,34 @@ public class InsertActionFilter(
                 ? manager.TryGetSeriesFolder(userId)
                 : manager.TryGetMovieFolder(userId)
         );
+    private void PreferClientFit(ActionExecutingContext ctx)
+    {
+        if (!ctx.TryGetRouteGuid(out var id) || !ctx.TryGetUserId(out var userId)
+            || ctx.HttpContext.Items[MediaSourceIdKey] is string chosen
+                && (!Guid.TryParse(chosen, out var selected) || selected != id))
+            return;
+
+        // PlaybackInfoDto lives in the server API, outside the plugin SDK.
+        ctx.ActionArguments.TryGetValue("playbackInfoDto", out var body);
+        var profile = body?.GetType().GetProperty("DeviceProfile")?.GetValue(body);
+        var limit = ctx.ActionArguments.TryGetValue("maxStreamingBitrate", out var query) && query is int rate
+            ? rate : (body?.GetType().GetProperty("MaxStreamingBitrate")?.GetValue(body) as int?
+                ?? (profile as MediaBrowser.Model.Dlna.DeviceProfile)?.MaxStreamingBitrate ?? 0);
+        if (limit <= 0 || userManager.GetUserById(userId) is not { } user
+            || libraryManager.GetItemById<Video>(id, user) is not { } video
+            || !video.IsGelatoPlaybackItem() || video.IsStreamRow())
+            return;
+
+        var sources = ctx.HttpContext.RequestServices.GetRequiredService<IMediaSourceManager>()
+            .GetStaticMediaSources(video, false, user);
+        if (sources.Count < 2 || !Guid.TryParse(sources[0].Id, out var first) || first != id)
+            return;
+        var best = SourceBudget.Best(sources, s => s, limit);
+        if (best <= 0) return;
+        // Name the actual row, not a transient reassignment of the title ID on this POST.
+        ctx.HttpContext.Items[MediaSourceIdKey] = ctx.ActionArguments["mediaSourceId"] = sources[best].Id;
+    }
+
     private const string MediaSourceIdKey = "MediaSourceId";
     private static readonly string[] MediaSourceIdInputKeys = ["MediaSourceId", "RouteMediaSourceId"];
 

@@ -92,7 +92,8 @@ internal sealed class PlaybackPreparation(
         var key = string.Join(
             ':',
             item.Id.ToString("N", CultureInfo.InvariantCulture),
-            UserKey(user),
+            UserKey(user) ?? _http.ReadRequest(ctx => ctx.TryGetUserId(out var id) ? id.ToString("N") : null, null),
+            _http.ReadRequest(ctx => ctx.Connection.RemoteIpAddress?.ToString(), null),
             sourceId?.ToLowerInvariant(),
             allowMediaProbe,
             enablePathSubstitution

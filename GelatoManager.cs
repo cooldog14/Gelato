@@ -1793,8 +1793,17 @@ public sealed class GelatoManager(
         acceptable = acceptable
             .OrderBy(s => s!.IsCached() switch { true => 0, null => 1, false => 2 })
             .DistinctBy(s => s!.Url)
-            .Take(8)
             .ToList();
+        if (acceptable.Count > 8)
+        {
+            // Reserve a compact full-HD fallback even when the provider leads with UHD remuxes.
+            var fallback = acceptable
+                .Where(s => s!.IsCached() != false && SourceBudget.FullHd(s.BehaviorHints?.Filename ?? s.Name))
+                .MinBy(s => s!.BehaviorHints?.VideoSize is > 0 and var size ? size : long.MaxValue);
+            acceptable.RemoveRange(8, acceptable.Count - 8);
+            if (fallback is not null && !acceptable.Contains(fallback))
+                acceptable[^1] = fallback;
+        }
 
         // Get existing streams. A movie's rows only by Stremio id: movies of a collection share
         // the TmdbCollection id, and the other movies' rows would be treated as stale below.

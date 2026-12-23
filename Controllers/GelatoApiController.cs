@@ -1,6 +1,8 @@
 #pragma warning disable SA1611, SA1591, SA1615, CS0165
 
 using System.ComponentModel.DataAnnotations;
+using Gelato.Services;
+using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,6 +12,10 @@ namespace Gelato.Controllers;
 [Route("gelato")]
 public sealed class GelatoApiController : ControllerBase
 {
+    [HttpGet("playback-metrics")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public object PlaybackMetricsSnapshot([FromServices] PlaybackMetrics metrics) => metrics.Snapshot();
+
     [HttpGet("meta/{stremioMetaType}/{Id}")]
     [Authorize]
     public async Task<ActionResult<StremioMeta>> GelatoMeta(
