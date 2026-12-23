@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Services/PlaybackWatch.cs" Link="PlaybackWatch.cs" />
+    <Compile Include="../../Services/PlaybackAdmission.cs" Link="PlaybackAdmission.cs" />
+    <Compile Include="../../Services/StagingTransfer.cs" Link="StagingTransfer.cs" />
+    <Compile Include="../../Services/StreamLinks.cs" Link="StreamLinks.cs" />
+  </ItemGroup>
+</Project>

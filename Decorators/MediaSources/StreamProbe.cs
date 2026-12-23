@@ -9,6 +9,7 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using Microsoft.Extensions.Logging;
 
 namespace Gelato.Decorators.MediaSources;
@@ -26,7 +27,8 @@ internal sealed class StreamProbe(
     Lazy<GelatoManager> manager,
     Lazy<IProviderManager> providerManager,
     RemuxDbService remuxDb,
-    GelatoCache cache
+    GelatoCache cache,
+    ILocalizationManager localization
 )
 {
     private readonly IMediaSourceManager _inner = inner;
@@ -38,6 +40,7 @@ internal sealed class StreamProbe(
     // Lazy: ProviderManager depends on ISubtitleManager, which depends on
     // IMediaSourceManager - this decorator.
     private readonly Lazy<IProviderManager> _providerManager = providerManager;
+    private readonly ILocalizationManager _localization = localization;
 
     // Jellyfin builds its metadata providers by type scanning and hands them to
     // IProviderManager; none are registered in the container. So the probe
@@ -405,14 +408,13 @@ internal sealed class StreamProbe(
 
         // What Jellyfin's SubtitleDownloader skips: a text subtitle in the language, and with the
         // library's options a default audio track or an embedded subtitle in it.
-        static bool WantsSubtitle(
+        bool WantsSubtitle(
             IReadOnlyList<MediaStream> streams,
             string language,
             LibraryOptions options
         )
         {
-            bool Is(MediaStream s) =>
-                string.Equals(s.Language, language, StringComparison.OrdinalIgnoreCase);
+            bool Is(MediaStream s) => SameLanguage(s.Language, language);
 
             if (streams.Any(s => s.Type == MediaStreamType.Subtitle && s.IsTextSubtitleStream && Is(s)))
                 return false;
@@ -429,5 +431,33 @@ internal sealed class StreamProbe(
                 && streams.Any(s => s.Type == MediaStreamType.Subtitle && !s.IsExternal && Is(s))
             );
         }
+    }
+
+    private bool SameLanguage(string? left, string? right)
+    {
+        var a = NormalizeLanguage(left);
+        var b = NormalizeLanguage(right);
+        return a is not null
+            && b is not null
+            && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Jellyfin media streams and library subtitle settings may use two- or three-letter codes
+    /// (<c>fr</c>, <c>fre</c>, <c>fra</c>). Normalize those through Jellyfin's culture table, but
+    /// keep regional tags separate so a regional track is not treated as the base language.
+    /// </summary>
+    private string? NormalizeLanguage(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language))
+            return null;
+        var code = language.Trim();
+        if (code.Contains('-') || code.Contains('_'))
+            return code.Replace('_', '-').ToLowerInvariant();
+        var culture = _localization.FindLanguageInfo(code);
+        var twoLetter = culture?.TwoLetterISOLanguageName;
+        return string.IsNullOrWhiteSpace(twoLetter)
+            ? code.ToLowerInvariant()
+            : twoLetter.ToLowerInvariant();
     }
 }

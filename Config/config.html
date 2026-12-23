@@ -304,7 +304,7 @@
               <div class="inputContainer">
                 <label class="inputLabel inputLabelUnfocused" for="txtPlaybackDownloadPath">Save played streams to:</label>
                 <input type="text" id="txtPlaybackDownloadPath" class="emby-input" />
-                <div class="fieldDescription">Absolute path to an existing writable staging directory, outside your libraries. Only administrator playback queues downloads. Leave blank to turn this off.</div>
+                <div class="fieldDescription">Absolute path to an existing writable staging directory, outside your libraries. Any authenticated playback queues the original after at least 50% actual viewing in one session. One download runs at a time, paced up to 80 Mbps, with a 128 GiB file limit and 50 GiB free reserve. Leave blank to turn this off.</div>
               </div>
 
               <div class="checkboxContainer checkboxContainer-withDescription">

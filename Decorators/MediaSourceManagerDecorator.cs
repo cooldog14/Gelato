@@ -109,7 +109,8 @@ public sealed class MediaSourceManagerDecorator : IMediaSourceManager
             manager,
             providerManager,
             remuxDb,
-            cache
+            cache,
+            localization
         );
         Segments = new SegmentRuns(libraryManager, log, mediaSegmentManager, segmentLookups);
     }

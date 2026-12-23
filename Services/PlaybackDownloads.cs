@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Net;
+using System.Diagnostics;
 using System.Threading.Channels;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
@@ -28,7 +28,18 @@ public sealed class PlaybackDownloads(
     private static readonly CacheRegion Played = GelatoCache.PlaybackDownloadSources;
     private readonly Channel<Job> _jobs = Channel.CreateBounded<Job>(4);
     private readonly ConcurrentDictionary<Guid, byte> _pending = new();
-    private sealed record Source(Guid Row, Uri Uri);
+    private readonly object _gate = new();
+
+    private sealed class Source(Guid row, Uri uri, long runtimeTicks)
+    {
+        public Guid Row { get; } = row;
+        public Uri Uri { get; set; } = uri;
+        public long RuntimeTicks { get; } = runtimeTicks;
+        public PlaybackWatch Watch { get; } = new();
+        public bool Submitted { get; set; }
+        public bool Queueing { get; set; }
+    }
+
     private sealed record Job(Video Item, Uri Uri, string Folder);
 
     public override Task StartAsync(CancellationToken cancellationToken)
@@ -58,39 +69,89 @@ public sealed class PlaybackDownloads(
             || StreamLinks.AsHttpUri(source.Path) is not { } uri)
             return;
 
+        var runtimeTicks = source.RunTimeTicks is > 0 ? source.RunTimeTicks.Value
+            : item.RunTimeTicks is > 0 ? item.RunTimeTicks.Value
+            : 0;
         var key = Key(user, playSession, item.Id, sourceId);
-        if (!cache.TryGet(Played, key, out bool queued) || !queued)
-            cache.Set(Played, key, new Source(rowId, uri));
+        lock (_gate)
+        {
+            if (cache.TryGet(Played, key, out Source? existing) && existing is not null)
+            {
+                if (existing.Row == rowId)
+                {
+                    // Same release: a fresh URL or segment request keeps the watch state.
+                    if (existing.Uri != uri)
+                        existing.Uri = uri;
+                    return;
+                }
+            }
+
+            // New source or a changed backing row behind the same primary alias.
+            cache.Set(Played, key, new Source(rowId, uri, runtimeTicks));
+        }
     }
 
     private void OnProgress(object? sender, PlaybackProgressEventArgs e)
     {
         var folder = GelatoPlugin.Instance?.Configuration.PlaybackDownloadPath;
         if (string.IsNullOrEmpty(folder) || !Path.IsPathFullyQualified(folder)
-            || e.IsAutomated || e.IsPaused || e.PlaybackPositionTicks is not > 0
-            || e.Item is not Video item || string.IsNullOrEmpty(e.PlaySessionId)
+            || e.IsAutomated
+            || e.Item is not (Movie or Episode) || e.Item is not Video item
+            || e.PlaybackPositionTicks is not { } positionTicks
+            || e.PlaySessionId is not { Length: > 0 and <= 128 } playSession
             || !Guid.TryParse(e.MediaSourceId, out var sourceId)
             || e.Session is not { } session
-            || !e.Users.Any(u => u.Id == session.UserId && u.HasPermission(PermissionKind.IsAdministrator)))
+            || !PlaybackAdmission.IsEligibleUser(
+                session.UserId,
+                e.Users.Select(u => (u.Id, u.HasPermission(PermissionKind.IsDisabled)))))
             return;
 
-        var key = Key(session.UserId, e.PlaySessionId, item.Id, sourceId);
-        if (!cache.TryGet(Played, key, out Source? source) || source is null)
-            return;
+        var key = Key(session.UserId, playSession, item.Id, sourceId);
+        Source? source;
+        bool reached;
+        lock (_gate)
+        {
+            if (!cache.TryGet(Played, key, out source) || source is null)
+                return;
+            reached = source.Watch.Observe(Stopwatch.GetTimestamp(), positionTicks, e.IsPaused, source.RuntimeTicks);
+            // A genuine progress report keeps the source state alive; segments do not write here.
+            cache.Set(Played, key, source);
+            if (!PlaybackAdmission.ShouldAttemptQueue(reached, source.Submitted, source.Queueing))
+                return;
+            source.Queueing = true;
+        }
 
         // A progress report must not fail because a download could not be queued.
         try
         {
+            // Resolve the backing row and owner outside the gate: library lookups touch storage.
             var row = library.GetItemById(source.Row) as Video;
-            if (row is null || !row.IsStreamRow() || row.IsUncachedStream())
+            if (row is null)
                 return;
             var owner = row.PrimaryVersionId is { } primary ? library.GetItemById(primary) as Video : item;
-            if (owner is null || !owner.IsGelatoPlaybackItem() || !_pending.TryAdd(owner.Id, 0))
+            if (
+                owner is null
+                || !PlaybackAdmission.IsEligibleOwner(
+                    row.IsStreamRow(),
+                    row.IsUncachedStream(),
+                    owner.IsGelatoPlaybackItem()
+                )
+            )
                 return;
-            if (!_jobs.Writer.TryWrite(new Job(owner, source.Uri, folder)))
+
+            lock (_gate)
             {
-                _pending.TryRemove(owner.Id, out _);
-                return;
+                if (!cache.TryGet(Played, key, out Source? current) || !ReferenceEquals(current, source)
+                    || source.Submitted || source.Row != row.Id)
+                    return;
+                if (!_pending.TryAdd(owner.Id, 0))
+                    return;
+                if (!_jobs.Writer.TryWrite(new Job(owner, source.Uri, folder)))
+                {
+                    _pending.TryRemove(owner.Id, out _);
+                    return;
+                }
+                source.Submitted = true;
             }
         }
         catch (Exception ex)
@@ -99,7 +160,8 @@ public sealed class PlaybackDownloads(
         }
         finally
         {
-            cache.Set(Played, key, true);
+            lock (_gate)
+                source.Queueing = false;
         }
     }
 
@@ -114,9 +176,29 @@ public sealed class PlaybackDownloads(
                     continue;
                 using var client = clients.CreateClient(StreamHosts.ClientName);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                deadline.CancelAfter(TimeSpan.FromHours(4));
-                if (await StageAsync(client, job.Uri, job.Folder, job.Item, deadline.Token).ConfigureAwait(false))
-                    log.LogInformation("Staged playback download for {ItemId}", job.Item.Id);
+                deadline.CancelAfter(StagingTransfer.DefaultDeadline);
+                var result = await StageAsync(client, job.Uri, job.Folder, job.Item, deadline.Token)
+                    .ConfigureAwait(false);
+                if (result.Staged)
+                {
+                    log.LogInformation(
+                        "Staged playback download for {ItemId}: status={Status} bytes={Bytes} elapsed={ElapsedSeconds:F1}s",
+                        job.Item.Id,
+                        result.Status,
+                        result.Bytes,
+                        result.Elapsed.TotalSeconds
+                    );
+                }
+                else if (!stoppingToken.IsCancellationRequested && result.Reason != StagingReason.None)
+                {
+                    log.LogWarning(
+                        "Playback download failed for {ItemId}: {Reason} status={Status} bytes={Bytes}",
+                        job.Item.Id,
+                        StagingReasons.Code(result.Reason),
+                        result.Status,
+                        result.Bytes
+                    );
+                }
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
@@ -162,15 +244,17 @@ public sealed class PlaybackDownloads(
         return $"{SafeTitle(name, 50)} - {item.Id:N}";
     }
 
-    internal static async Task<bool> StageAsync(HttpClient client, Uri uri, string folder, Video item, CancellationToken ct)
+    internal static Task<StagingResult> StageAsync(
+        HttpClient client,
+        Uri uri,
+        string folder,
+        Video item,
+        CancellationToken ct
+    )
     {
-        static bool Completed(string path) => !Path.GetExtension(path).Equals(".partial", StringComparison.OrdinalIgnoreCase);
-        var stem = FileStem(item);
-        if (Directory.EnumerateFiles(folder, stem + ".*").Any(Completed))
-            return false;
-
-        var directory = Path.GetFullPath(folder);
+        var rootStem = FileStem(item);
         string[] children = [];
+        var stem = rootStem;
         var title = SafeTitle((item is Episode episode ? episode.SeriesName : item.Name) ?? "", 80);
         if (title.Length > 0)
         {
@@ -187,70 +271,11 @@ public sealed class PlaybackDownloads(
             }
         }
 
-        foreach (var child in children)
-        {
-            directory = Path.Combine(directory, child);
-            if (new DirectoryInfo(directory).LinkTarget is not null)
-                throw new IOException("Staging subdirectory must not be a symbolic link.");
-        }
-        if (children.Length > 0 && Directory.Exists(directory)
-            && Directory.EnumerateFiles(directory, $"* - {item.Id:N}.*").Any(Completed))
-            return false;
-
-        using var response = await StreamLinks.TryGetAsync(client, uri, TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
-        if (response is not { StatusCode: HttpStatusCode.OK, Content.Headers.ContentLength: > 0 and <= 100L * 1024 * 1024 * 1024 } ok
-            || ok.Content.Headers.ContentEncoding.Count != 0)
-            throw new IOException("Expected a complete file response with a known size.");
-
-        var headers = ok.Content.Headers;
-        var filename = headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName?.Trim('"');
-        var extension = Path.GetExtension(filename ?? ok.RequestMessage?.RequestUri?.AbsolutePath ?? uri.AbsolutePath).ToLowerInvariant();
-        if (extension is not (".mkv" or ".mp4" or ".webm" or ".avi" or ".m4v" or ".mov" or ".ts")
-            || headers.ContentType?.MediaType is { } type && type != "application/octet-stream" && !type.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Expected a video file, not a playlist or page.");
-
-        var volume = DriveInfo.GetDrives()
-            .Where(d =>
-            {
-                var relative = Path.GetRelativePath(d.Name, directory);
-                return relative != ".."
-                    && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                    && !Path.IsPathRooted(relative);
-            })
-            .MaxBy(d => d.Name.Length);
-        var length = headers.ContentLength!.Value;
-        if (volume is null || volume.AvailableFreeSpace - length < 2L * 1024 * 1024 * 1024)
-            throw new IOException("Insufficient space for playback download.");
-
-        if (children.Length > 0)
-        {
-            var parent = Path.GetFullPath(folder);
-            foreach (var child in children)
-            {
-                parent = Path.Combine(parent, child);
-                if (new DirectoryInfo(parent).LinkTarget is not null)
-                    throw new IOException("Staging subdirectory must not be a symbolic link.");
-                Directory.CreateDirectory(parent);
-            }
-        }
-        var target = Path.Combine(directory, stem + extension);
-        var partial = Path.Combine(directory, $".{Guid.NewGuid():N}.partial");
-        try
-        {
-            await using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.Asynchronous))
-            {
-                await using var body = await ok.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await body.CopyToAsync(file, ct).ConfigureAwait(false);
-                if (file.Length != length)
-                    throw new IOException("Incomplete playback download.");
-            }
-            ct.ThrowIfCancellationRequested();
-            File.Move(partial, target);
-            return true;
-        }
-        finally
-        {
-            File.Delete(partial);
-        }
+        return StagingTransfer.StageAsync(
+            client,
+            uri,
+            new StagingRequest(folder, rootStem, children, stem, item.Id),
+            ct
+        );
     }
 }
