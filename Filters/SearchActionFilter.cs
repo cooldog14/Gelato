@@ -29,10 +29,22 @@ public class SearchActionFilter(
     GelatoManager manager,
     LibraryFolderService libraryFolders,
     ParentalRatings parental,
+    GelatoCache cache,
     ILogger<SearchActionFilter> log
 ) : IAsyncActionFilter, IOrderedFilter
 {
     public int Order => 1;
+
+    /// <summary>
+    /// A request whose limit is above this is an unpaged "everything at once" search, like
+    /// Jellyfin Web's global search (limit=800). Its page is capped to
+    /// <see cref="PluginConfiguration.SearchResultCap"/>; paged clients ask for 20–100 and keep
+    /// their page size.
+    /// </summary>
+    internal const int LargeSearchRequestLimit = 200;
+
+    private const int MinSearchResultCap = 20;
+    private const int MaxSearchResultCap = 1000;
 
     public async Task OnActionExecutionAsync(
         ActionExecutingContext ctx,
@@ -77,17 +89,37 @@ public class SearchActionFilter(
         ctx.TryGetActionArgument("startIndex", out var start, 0);
         ctx.TryGetActionArgument("limit", out var limit, 25);
 
+        // Jellyfin Web's global search asks for limit=800 and draws whatever one answer holds:
+        // a broad term matching hundreds of library episodes and tracks made the server build
+        // and send all of them (1.3 MB, about 2 s). Cap large unpaged pages; native apps ask for
+        // 20–100 and page, so their page size stays untouched.
+        var unpaged = limit > LargeSearchRequestLimit;
+        if (unpaged)
+            limit = Math.Clamp(
+                cfg.SearchResultCap > 0
+                    ? cfg.SearchResultCap
+                    : PluginConfiguration.DefaultSearchResultCap,
+                MinSearchResultCap,
+                MaxSearchResultCap
+            );
+
+        var onlineLimit = Math.Max(0, cfg.SearchOnlineLimit);
+        // Zero online results means the addon need not be asked at all; searching stays local.
+        var addon =
+            onlineLimit > 0
+                ? SearchMetasAsync(searchTerm, requestedTypes, cfg, stremio, userId, folders)
+                : Task.FromResult(new List<StremioMeta>());
+
         // The catalogs are asked first and awaited after Jellyfin's own search has run: neither
         // half needs the other's answer, the library's takes 45 to 70 ms and the addon's 25 ms
         // to two seconds, so one after the other a search waited for both.
-        var addon = SearchMetasAsync(searchTerm, requestedTypes, cfg, stremio, userId, folders);
-
+        //
         // A client asks for every type it wants in one request: the web client's global search
         // sends Movie, Series, Episode, BoxSet, TvChannel and more together. Answering all of it
         // with the addon's movies and series dropped the rest, so a channel was only ever found
         // inside Live TV, where the client asks for TvChannel alone and the search never gets
-        // this far (lostb1t/Gelato#162). Let Jellyfin answer for everything it holds and put its
-        // results after the addon's.
+        // this far (lostb1t/Gelato#162). Let Jellyfin answer for everything it holds; its results
+        // come first, then the addon's own titles.
         ActionExecutedContext? executed;
         IReadOnlyList<BaseItemDto> localItems;
         int localTotal;
@@ -117,10 +149,11 @@ public class SearchActionFilter(
 
         // The addon's result for a title the library already has and the library's own item are
         // the same title twice. The addon's half answers with the library's item where there is
-        // one, in the result's own place — the addon's order is the search's relevance, and an
-        // owned title belongs where its result was — so the library half only has to leave those
-        // items out. What stays in it is what the addon did not answer for: a file the library
-        // holds that no catalog carries.
+        // one, in the result's own place — the addon's order is the search's relevance — so the
+        // library half only has to leave those items out. What stays in it is what the addon did
+        // not answer for: a file the library holds that no catalog carries. The convert step
+        // builds at most SearchOnlineLimit titles the library does not hold; the rest of the
+        // cached addon list is not turned into DTOs or remembered as search results.
         ctx.TryGetActionArgument<ItemFields[]>("fields", out var fields, []);
         var (dtos, covered) = await ConvertMetasToDtos(
             metas,
@@ -128,18 +161,42 @@ public class SearchActionFilter(
             fields,
             scope,
             folders,
-            ctx.HttpContext.RequestAborted
+            ctx.HttpContext.RequestAborted,
+            onlineLimit
         );
         var libraryItems = localItems.Where(i => !covered.Contains(i.Id)).ToArray();
-        var paged = dtos.Concat(libraryItems).Skip(start).Take(limit).ToArray();
+        // Library results first: owned titles the addon found (their library's own item) followed
+        // by the other files Jellyfin's search matched. Only titles the library does not hold
+        // follow them, capped by SearchOnlineLimit.
+        var ownedDtos = dtos.Where(d => covered.Contains(d.Id)).ToList();
+        var onlineDtos = dtos.Where(d => !covered.Contains(d.Id)).ToList();
+        var localResults = ownedDtos.Concat(libraryItems).ToList();
 
-        // What the library adds behind the addon's results. An answer that was not cut at the end
-        // of the page is all of it. One that was cut is counted through the query the list itself
-        // comes from, the owned titles left out, so every page of a search reports the total its
-        // last page ends at, which is what a client pages by. A client that asked for no total
-        // (the web client's search) pays for no count and gets the estimate from Jellyfin's own
-        // number, which grows with the page and counts owned titles the library's matches may
-        // not hold.
+        BaseItemDto[] paged;
+        if (unpaged && start == 0)
+        {
+            // The web search page draws this one answer and has no next page: keep room for the
+            // online titles inside the cap, or a broad local term would push them past it and
+            // the page would never show them.
+            var localRoom = Math.Max(0, limit - onlineDtos.Count);
+            paged = localResults
+                .Take(localRoom)
+                .Concat(onlineDtos)
+                .Take(limit)
+                .ToArray();
+        }
+        else
+        {
+            paged = localResults.Concat(onlineDtos).Skip(start).Take(limit).ToArray();
+        }
+
+        // How many library results there are besides the owned titles the addon answered for. An
+        // answer that was not cut at the end of the page is all of it. One that was cut is counted
+        // through the query the list itself comes from, the owned titles left out, so every page
+        // of a search reports the total its last page ends at, which is what a client pages by. A
+        // client that asked for no total (the web client's search) pays for no count and gets the
+        // estimate from Jellyfin's own number, which grows with the page and counts owned titles
+        // the library's matches may not hold.
         var library = libraryItems.Length;
         if (cut)
         {
@@ -152,19 +209,24 @@ public class SearchActionFilter(
             );
         }
 
-        var total = dtos.Count + library;
+        // Owned titles answer inside the library's own results, so the total is the library's
+        // matches plus the addon's own (capped) titles, not the addon's full search list.
+        var total = covered.Count + onlineDtos.Count + library;
 
-        // addon: what the addon's half answers with, after invalid and duplicate results are
-        // dropped; owned: of those, titles the library already has; library: what the library
-        // adds to them.
+        // addon: what the addon's half answered with after invalid and duplicate results were
+        // dropped, bounded by SearchOnlineLimit for titles the library does not hold; owned: of
+        // those, titles the library already has; online: titles only the addon has; library:
+        // what the library adds to them.
         log.LogInformation(
-            "Intercepted /Items search \"{Query}\" types=[{Types}] start={Start} limit={Limit} addon={Addon} owned={Owned} library={Library} returned={Returned} total={Total}",
+            "Intercepted /Items search \"{Query}\" types=[{Types}] start={Start} limit={Limit} unpaged={Unpaged} addon={Addon} owned={Owned} online={Online} library={Library} returned={Returned} total={Total}",
             searchTerm,
             string.Join(",", requestedTypes),
             start,
             limit,
+            unpaged,
             dtos.Count,
             covered.Count,
+            onlineDtos.Count,
             library,
             paged.Length,
             total
@@ -420,6 +482,48 @@ public class SearchActionFilter(
         Dictionary<BaseItemKind, Folder> folders
     )
     {
+        // A search fires on every pause in typing and again for back/forward, refresh and a
+        // second user with the same query. AIOStreams' search takes 25 ms to two seconds; keep its
+        // filtered answer for a few minutes (Addon region, five minutes) and let a second request
+        // for the same query wait on the one already running instead of asking twice.
+        var folderKey = string.Join(
+            ",",
+            folders.OrderBy(f => (int)f.Key).Select(f => $"{f.Key}:{f.Value.Id:N}")
+        );
+        var key =
+            $"search:{userId:N}:{string.Join(",", requestedTypes.OrderBy(t => (int)t))}:{folderKey}:{NormalizeSearchTerm(searchTerm)}";
+        var metas = await cache
+            .GetOrAddAsync(
+                GelatoCache.Addon,
+                key,
+                async () =>
+                    (List<StremioMeta>?)
+                        await SearchMetasCoreAsync(
+                            searchTerm,
+                            requestedTypes,
+                            cfg,
+                            stremio,
+                            userId,
+                            folders
+                        ).ConfigureAwait(false)
+            )
+            .ConfigureAwait(false);
+        return metas ?? [];
+    }
+
+    private static string NormalizeSearchTerm(string searchTerm) =>
+        string.Join(" ", searchTerm.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .ToLowerInvariant();
+
+    private async Task<List<StremioMeta>> SearchMetasCoreAsync(
+        string searchTerm,
+        HashSet<BaseItemKind> requestedTypes,
+        PluginConfiguration cfg,
+        GelatoStremioProvider stremio,
+        Guid userId,
+        Dictionary<BaseItemKind, Folder> folders
+    )
+    {
         var tasks = new List<(StremioMediaType Type, Task<IReadOnlyList<StremioMeta>> Task)>();
 
         // Where a result of this search goes when it is opened: the folder of the library that
@@ -614,7 +718,8 @@ public class SearchActionFilter(
         ItemFields[] fields,
         Guid scope,
         Dictionary<BaseItemKind, Folder> folders,
-        CancellationToken ct
+        CancellationToken ct,
+        int onlineLimit
     )
     {
         // theres a reason i initally disabled all fields but forgot....
@@ -662,6 +767,7 @@ public class SearchActionFilter(
         // and the client renders it twice. Keep the first occurrence and drop later repeats.
         var seen = new HashSet<Guid>();
         var covered = new HashSet<Guid>();
+        var online = 0;
 
         foreach (var (meta, baseItem) in results)
         {
@@ -702,6 +808,12 @@ public class SearchActionFilter(
             if (copy && matches.Any(m => m.HasStremioId()))
                 continue;
 
+            // Owned titles always answer (they are library results); titles the library does not
+            // hold are the online result list and stop at onlineLimit before any DTO work.
+            var owned = existing is not null && !covered.Contains(existing.Id);
+            if (!owned && online >= onlineLimit)
+                continue;
+
             var dto =
                 existing is not null && covered.Add(existing.Id)
                     ? dtoService.GetBaseItemDto(existing, libraryOptions, user)
@@ -710,6 +822,9 @@ public class SearchActionFilter(
 
             if (dto.Id != existing?.Id)
                 dto.Id = searchId;
+
+            if (existing is null || dto.Id != existing.Id)
+                online++;
 
             dtos.Add(dto);
 

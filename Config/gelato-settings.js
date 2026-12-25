@@ -90,6 +90,8 @@ export default function (view) {
   const chkEnableMixed = page.querySelector('#chkEnableMixed');
   const chkExtendLocalSeriesTrees = page.querySelector('#chkExtendLocalSeriesTrees');
   const chkAddonSearch = page.querySelector('#chkAddonSearch');
+  const txtSearchOnlineLimit = page.querySelector('#txtSearchOnlineLimit');
+  const txtSearchResultCap = page.querySelector('#txtSearchResultCap');
   const chkFilterUnreleased = page.querySelector('#chkFilterUnreleased');
   const txtBufferDays = page.querySelector('#txtBufferDays');
   const txtFFmpegAnalyzeDuration = page.querySelector('#txtFFmpegAnalyzeDuration');
@@ -289,6 +291,9 @@ export default function (view) {
   // A person's titles outside the library are remote requests too: none while searches stay local.
   function showPersonRemoteTitles() {
     const off = !chkAddonSearch.checked;
+    txtSearchOnlineLimit.disabled = off;
+    txtSearchResultCap.disabled = off;
+    page.querySelector('#searchLimitsSetting').classList.toggle('gelatoNested-off', off);
     chkPersonRemoteTitles.disabled = off;
     page.querySelector('#personRemoteTitlesSetting').classList.toggle('gelatoNested-off', off);
     chkRecommendedRemoteTitles.disabled = off;
@@ -1021,6 +1026,8 @@ export default function (view) {
       if (chkExtendLocalSeriesTrees) chkExtendLocalSeriesTrees.checked = cfg.ExtendLocalSeriesTrees ?? false;
       // The setting says the opposite of the switch, as in the setup assistant.
       if (chkAddonSearch) chkAddonSearch.checked = !cfg.DisableSearch;
+      if (txtSearchOnlineLimit) txtSearchOnlineLimit.value = cfg.SearchOnlineLimit ?? 6;
+      if (txtSearchResultCap) txtSearchResultCap.value = cfg.SearchResultCap ?? 120;
       if (chkFilterUnreleased) chkFilterUnreleased.checked = cfg.FilterUnreleased || false;
       showUnreleasedHint();
       if (txtBufferDays) txtBufferDays.value = cfg.FilterUnreleasedBufferDays ?? 0;
@@ -1073,6 +1080,10 @@ export default function (view) {
       cfg.ExtendLocalSeriesTrees = chkExtendLocalSeriesTrees.checked;
 
       cfg.DisableSearch = !chkAddonSearch.checked;
+      const onlineLimit = parseInt(txtSearchOnlineLimit.value, 10);
+      const resultCap = parseInt(txtSearchResultCap.value, 10);
+      cfg.SearchOnlineLimit = Number.isFinite(onlineLimit) ? Math.max(0, onlineLimit) : 6;
+      cfg.SearchResultCap = Number.isFinite(resultCap) ? Math.max(20, resultCap) : 120;
       cfg.FilterUnreleased = chkFilterUnreleased.checked;
       cfg.FilterUnreleasedBufferDays = txtBufferDays.value !== '' ? parseInt(txtBufferDays.value) : 0;
 

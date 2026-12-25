@@ -215,6 +215,18 @@
                 </label>
                 <div class="fieldDescription">Search also finds titles that aren't in your library yet. Off: search stays in your library, for every user, and Gelato asks neither AIOStreams nor TMDB.</div>
               </div>
+              <div class="gelatoNested" id="searchLimitsSetting">
+                <div class="inputContainer">
+                  <label class="inputLabel inputLabelUnfocused" for="txtSearchOnlineLimit">Online results in search:</label>
+                  <input type="number" id="txtSearchOnlineLimit" class="emby-input" min="0" />
+                  <div class="fieldDescription">How many AIOStreams search results appear beside your library's. 0 searches the library only without asking the addon. Default: 6.</div>
+                </div>
+                <div class="inputContainer">
+                  <label class="inputLabel inputLabelUnfocused" for="txtSearchResultCap">Maximum results for large searches:</label>
+                  <input type="number" id="txtSearchResultCap" class="emby-input" min="20" />
+                  <div class="fieldDescription">Jellyfin Web asks for up to 800 results at once for broad searches; cap that answer at this many. Default: 120.</div>
+                </div>
+              </div>
               <div class="checkboxContainer checkboxContainer-withDescription gelatoNested" id="personRemoteTitlesSetting">
                 <label>
                   <input is="emby-checkbox" type="checkbox" id="chkPersonRemoteTitles" />

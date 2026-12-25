@@ -30,6 +30,26 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool CreateCollections { get; set; } = false;
     public int MaxCollectionItems { get; set; } = 100;
     public bool DisableSearch { get; set; } = false;
+
+    /// <summary>
+    /// How many addon search results Jellyfin search shows beside the library's own. Zero turns
+    /// addon results off for search without hiding the rest of <see cref="DisableSearch"/>'s
+    /// effects: the addon is not asked at all.
+    /// </summary>
+    public int SearchOnlineLimit { get; set; } = DefaultSearchOnlineLimit;
+
+    public const int DefaultSearchOnlineLimit = 6;
+
+    /// <summary>
+    /// Most results a large, unpaged search request returns. Jellyfin Web's global search asks
+    /// for limit=800 and draws whatever one answer holds; a broad term matching hundreds of
+    /// library episodes and tracks made the server build and send all of them (1.3 MB, about 2 s).
+    /// Paged clients (native apps ask for 20–100) keep their page size.
+    /// </summary>
+    public int SearchResultCap { get; set; } = DefaultSearchResultCap;
+
+    public const int DefaultSearchResultCap = 120;
+
     /// <summary>
     /// The library-only switch in Jellyfin Web's search bar (Frontend/js/local-search-toggle.js).
     /// Named for when it was the only injected script.
@@ -280,6 +300,8 @@ public class UserConfig
             FilterUnreleasedBufferDays = baseConfig.FilterUnreleasedBufferDays,
             HideUnplayedSearchTitles = baseConfig.HideUnplayedSearchTitles,
             RemoveUnplayedSearchTitlesDays = baseConfig.RemoveUnplayedSearchTitlesDays,
+            SearchOnlineLimit = baseConfig.SearchOnlineLimit,
+            SearchResultCap = baseConfig.SearchResultCap,
             DisableSourceCount = baseConfig.DisableSourceCount,
             FFmpegAnalyzeDuration = baseConfig.FFmpegAnalyzeDuration,
             FFmpegProbeSize = baseConfig.FFmpegProbeSize,
